@@ -8,7 +8,7 @@ namespace zadanie8.Service;
 public class HospitalService(HospitalDbContext context) : IHospitalService
 {
     
-    public async Task<IEnumerable<PatientResponseDto>> GetPatientsAsync(string? search)
+    public async Task<IEnumerable<PatientResponseDto>> GetPatientsAsync(string? search, CancellationToken cancellationToken)
     {
         var query = context.Patients.AsQueryable();
 
@@ -68,7 +68,7 @@ public class HospitalService(HospitalDbContext context) : IHospitalService
                     }
                 }).ToList()
             })
-            .ToListAsync();
+            .ToListAsync(cancellationToken);
     }
     
 }
