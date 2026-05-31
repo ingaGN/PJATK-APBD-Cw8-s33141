@@ -1,6 +1,7 @@
 ﻿using Microsoft.EntityFrameworkCore;
 using zadanie8.DAK;
 using zadanie8.DTO;
+using zadanie8.Exceptions;
 using zadanie8.Models;
 
 namespace zadanie8.Service;
@@ -70,5 +71,104 @@ public class HospitalService(HospitalDbContext context) : IHospitalService
             })
             .ToListAsync(cancellationToken);
     }
+    
+    public async Task<CreateBedAssignmentResponseDto> CreateBedAssignmentAsync(
+    string pesel,
+    CreateBedAssignmentDto request)
+{
+    var patientExists = await context.Patients.AnyAsync(p => p.Pesel == pesel);
+
+    if (!patientExists)
+    {
+        throw new NotFoundException($"Patient with PESEL '{pesel}' was not found.");
+    }
+
+    if (request.To.HasValue && request.To.Value <= request.From)
+    {
+        throw new BadRequestException("Field 'to' must be later than field 'from'.");
+    }
+
+    if (string.IsNullOrWhiteSpace(request.BedType))
+    {
+        throw new BadRequestException("Field 'bedType' is required.");
+    }
+
+    if (string.IsNullOrWhiteSpace(request.Ward))
+    {
+        throw new BadRequestException("Field 'ward' is required.");
+    }
+
+    var wardExists = await context.Wards.AnyAsync(w => w.Name == request.Ward);
+
+    if (!wardExists)
+    {
+        throw new NotFoundException($"Ward '{request.Ward}' was not found.");
+    }
+
+    var bedTypeExists = await context.BedTypes.AnyAsync(bt => bt.Name == request.BedType);
+
+    if (!bedTypeExists)
+    {
+        throw new NotFoundException($"Bed type '{request.BedType}' was not found.");
+    }
+
+    var requestedTo = request.To ?? DateTime.MaxValue;
+
+    var bed = await context.Beds
+        .Include(b => b.BedType)
+        .Include(b => b.Room)
+        .ThenInclude(r => r.Ward)
+        .Where(b => b.BedType.Name == request.BedType && b.Room.Ward.Name == request.Ward)
+        .Where(b => !b.BedAssignments.Any(ba =>
+            ba.From < requestedTo &&
+            (ba.To == null || ba.To > request.From)))
+        .FirstOrDefaultAsync();
+
+    if (bed is null)
+    {
+        throw new NotFoundException(
+            $"No free bed of type '{request.BedType}' in ward '{request.Ward}' is available in the requested period.");
+    }
+
+    var assignment = new BedAssignment
+    {
+        PatientPesel = pesel,
+        BedId = bed.Id,
+        From = request.From,
+        To = request.To
+    };
+
+    context.BedAssignments.Add(assignment);
+    await context.SaveChangesAsync();
+
+    return new CreateBedAssignmentResponseDto
+    {
+        Id = assignment.Id,
+        PatientPesel = assignment.PatientPesel,
+        From = assignment.From,
+        To = assignment.To,
+        Bed = new BedResponseDto
+        {
+            Id = bed.Id,
+            BedType = new BedTypeResponseDto
+            {
+                Id = bed.BedType.Id,
+                Name = bed.BedType.Name,
+                Description = bed.BedType.Description
+            },
+            Room = new RoomResponseDto
+            {
+                Id = bed.Room.Id,
+                HasTv = bed.Room.HasTv,
+                Ward = new WardResponseDto
+                {
+                    Id = bed.Room.Ward.Id,
+                    Name = bed.Room.Ward.Name,
+                    Description = bed.Room.Ward.Description
+                }
+            }
+        }
+    };
+}
     
 }
